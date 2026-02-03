@@ -1,6 +1,8 @@
 #!/usr/bin/env php
 <?php
 
+use Symfony\Component\Console\Input\ArgvInput;
+
 define('LARAVEL_START', microtime(true));
 
 /*
@@ -30,12 +32,7 @@ $app = require_once __DIR__.'/bootstrap/app.php';
 |
 */
 
-$kernel = $app->make(Illuminate\Contracts\Console\Kernel::class);
-
-$status = $kernel->handle(
-    $input = new Symfony\Component\Console\Input\ArgvInput,
-    new Symfony\Component\Console\Output\ConsoleOutput
-);
+$status = $app->handleCommand(new ArgvInput);
 
 /*
 |--------------------------------------------------------------------------
@@ -47,7 +44,5 @@ $status = $kernel->handle(
 | down the process. This is the last thing to happen to the request.
 |
 */
-
-$kernel->terminate($input, $status);
 
 exit($status);
