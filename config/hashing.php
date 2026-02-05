@@ -19,6 +19,19 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Rehash On Login
+    |--------------------------------------------------------------------------
+    |
+    | When enabled, Laravel will automatically rehash user passwords during
+    | login when the configured hashing algorithm work factor has changed.
+    | This keeps passwords secure even as hardware capabilities evolve.
+    |
+    */
+
+    'rehash_on_login' => true,
+
+    /*
+    |--------------------------------------------------------------------------
     | Bcrypt Options
     |--------------------------------------------------------------------------
     |
