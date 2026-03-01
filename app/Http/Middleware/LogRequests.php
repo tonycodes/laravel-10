@@ -16,7 +16,7 @@ class LogRequests
     public function handle(Request $request, Closure $next): Response
     {
         // Capture the timestamp before the request is processed
-        $timestamp = now()->toIso8601String();
+        $timestamp = now()->utc()->format('Y-m-d\TH:i:s\Z');
         $method = $request->getMethod();
         $uri = $request->getRequestUri();
 
