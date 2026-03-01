@@ -167,6 +167,53 @@ The feature test exercises the full bootstrap chain and will catch any misconfig
 
 **No database tests** — DB is commented out in `phpunit.xml` (SQLite memory driver commented out, no DB needed for these tests).
 
+**Known gaps** (not blocking for this upgrade, noted for future):
+- No error-path tests (404/500 responses)
+- No rate limiter boundary tests
+- No explicit test for the new `/up` health check route
+
+---
+
+## Dead Middleware Files
+
+The following files in `app/Http/Middleware/` will become dead code after the upgrade (no Kernel registers them):
+
+- `EncryptCookies.php`
+- `PreventRequestsDuringMaintenance.php`
+- `TrimStrings.php`
+- `TrustHosts.php`
+- `TrustProxies.php`
+- `ValidateSignature.php`
+- `VerifyCsrfToken.php`
+
+They are kept (not deleted) because their parent classes still exist in L11/12 and removing them poses zero benefit vs. low risk. Each will be annotated with a comment in the upgrade plan (Step 7a) to prevent future developer confusion.
+
+`Authenticate.php` and `RedirectIfAuthenticated.php` are NOT dead code — they may be referenced by route middleware aliases defined in the framework.
+
+---
+
+## New `/up` Health Check Route
+
+Laravel 11+ registers a `GET /up` route when `health: '/up'` is passed to `withRouting()`. This route:
+- Returns HTTP 200 if the application boots successfully
+- Returns no sensitive configuration or environment data
+- Is publicly accessible by default (no auth middleware)
+
+For this skeleton, exposing `/up` is acceptable. In a production context with sensitive workloads, consider restricting it to internal networks only (e.g., via middleware or Traefik IP allowlisting).
+
+---
+
+## Rollback Dependency Note
+
+`composer update` modifies `vendor/` and `composer.lock`. A plain `git checkout -- .` restores PHP source files but does NOT revert the vendor directory. To fully rollback after a `composer update`, the original `composer.lock` must be restored from git and `composer install` run from it:
+
+```bash
+git checkout HEAD -- composer.lock composer.json
+composer install
+```
+
+This is the complete rollback sequence for dependency changes.
+
 ---
 
 ## Sanctum Configuration Note
