@@ -1,0 +1,2 @@
+
+--- Grok API Usage: 9788 prompt + 1849 completion = 12141 total tokens (model: grok-3-mini-fast) | Cost: $0.0029 in + $0.0009 out = $0.0039 total ---
