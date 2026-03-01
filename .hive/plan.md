@@ -32,10 +32,11 @@ This is a stock Laravel skeleton with no custom business logic — an ideal, low
 | File | Change |
 |------|--------|
 | `composer.json` | Bump PHP constraint, framework version, and package versions |
-| `bootstrap/app.php` | Complete rewrite to new fluent API (with migration comment) |
+| `bootstrap/app.php` | Complete rewrite to new fluent API (with expanded migration comment) |
 | `config/app.php` | Remove `providers` and `aliases` arrays; remove two `use` imports |
 | `config/sanctum.php` | Update `encrypt_cookies` and `verify_csrf_token` middleware references to framework classes |
 | `phpunit.xml` | Update PHPUnit XSD schema URL |
+| `tests/Feature/ExampleTest.php` | Add 404 error-path test |
 
 ---
 
@@ -89,7 +90,7 @@ Change the following version constraints:
 
 ### Step 2 — Rewrite `bootstrap/app.php`
 
-Replace the entire file with the new Laravel 11+ fluent API format. Include a migration comment at the top so future developers understand the structural change:
+Replace the entire file with the new Laravel 11+ fluent API format. Include an expanded migration comment that explains the structural change *and* how the new fluent API connects to the existing route files — so future developers can trace the data flow without consulting upgrade guides:
 
 ```php
 <?php
@@ -98,6 +99,15 @@ Replace the entire file with the new Laravel 11+ fluent API format. Include a mi
 // fluent Application bootstrap API. The old app/Http/Kernel.php and
 // app/Console/Kernel.php have been removed. Middleware, routing, and
 // exception handling are now configured here via the fluent API.
+//
+// Route file integration:
+//   - routes/web.php   → served under the 'web' middleware group (sessions, CSRF, cookies)
+//   - routes/api.php   → served under the 'api' middleware group with '/api' prefix
+//                        and automatic throttle:api rate limiting (60 req/min)
+//   - routes/console.php → artisan command definitions (replaces Console Kernel scheduling)
+//
+// To customize middleware, add closures to withMiddleware().
+// To customize exception rendering/reporting, add closures to withExceptions().
 
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -177,7 +187,7 @@ xsi:noNamespaceSchemaLocation="https://schema.phpunit.de/11.0/phpunit.xsd"
 
 ### Step 7 — Delete deprecated files
 
-Run as a single batch to reduce manual error:
+Run as a single batch shell command to reduce manual error and keep the operation atomic:
 
 ```bash
 rm app/Http/Kernel.php \
@@ -188,13 +198,16 @@ rm app/Http/Kernel.php \
    app/Providers/BroadcastServiceProvider.php
 ```
 
+**Design note:** A reusable artisan command (`php artisan upgrade:config`) was considered for automating configuration file edits (Steps 4–5) to reduce DRY violation risk on future upgrades. This was rejected for two reasons: (1) this is a one-time migration, not a recurring operation; (2) an artisan command requires implementing, testing, and then deleting, which is more complexity than the manual edits it replaces. The shell batch delete above is the right abstraction level for a one-time file removal task.
+
 ### Step 7a — Mark dead middleware files
 
-The middleware files in `app/Http/Middleware/` are no longer registered by any Kernel (since the Kernel was deleted), making them dead code. To prevent future developer confusion, add a one-line comment at the top of each file (after `<?php`):
+The middleware files in `app/Http/Middleware/` are no longer registered by any Kernel (since the Kernel was deleted), making them dead code. To prevent future developer confusion — including the risk that someone inadvertently references these files in a custom route without realising they are unregistered stubs — add a comment at the top of each file (after `<?php`):
 
 ```php
 // NOTE: This class is dead code left over from the Laravel 10 skeleton.
 // It is no longer registered anywhere (the HTTP Kernel was removed in the L11 upgrade).
+// Do NOT reference this class in custom routes or middleware configuration.
 // Safe to delete once confirmed unused.
 ```
 
@@ -219,6 +232,7 @@ composer update --with-all-dependencies
 This will:
 - Pull `laravel/framework ^12.x`
 - Update Sanctum, Tinker, PHPUnit, Collision, Sail, Ignition
+- Update `guzzlehttp/guzzle` if a compatible release is available (guzzle 7.x has maintained L12 compatibility; verify no conflict in output)
 - Regenerate `composer.lock`
 - Run `post-autoload-dump` scripts (package discovery)
 
@@ -242,14 +256,37 @@ php artisan route:list
 php artisan about
 ```
 
-- `route:list` verifies routes are resolved correctly under the new `bootstrap/app.php`. Confirm `GET /`, `GET /api/user`, and `GET /up` are all present.
+- `route:list` verifies routes are resolved correctly under the new `bootstrap/app.php`. Confirm `GET /`, `GET /api/user`, and `GET /up` are all present, and that the `throttle:api` middleware appears on `/api/user`.
 - `artisan about` shows the Laravel version to confirm the upgrade succeeded (should show `v12.x`).
 
-**Verify the `/up` health check is accessible but benign:**
+**Verify the `/up` health check body and headers:**
 ```bash
+# Check response body — should return HTTP 200 with no sensitive data
 curl -s http://127.0.0.1:8000/up
+
+# Check response headers — confirm no sensitive information is leaked
+curl -I http://127.0.0.1:8000/up
 ```
-Confirm it returns HTTP 200 with no sensitive data exposed. The `/up` route is a new L11+ addition — ensure it is not inadvertently exposing environment or configuration details. In a production context, consider whether this endpoint should be restricted; for this skeleton it is safe to leave public.
+
+In the header output, verify:
+- No `X-Powered-By` header exposing the PHP version (Laravel suppresses this by default, but confirm)
+- No server-internal headers revealing environment details
+- Response body is minimal (framework returns a simple 200 OK, no config or env vars)
+
+The `/up` route is a new L11+ addition — in a production context with sensitive workloads, consider restricting it to internal networks only (e.g., via middleware or reverse-proxy IP allowlisting). For this skeleton it is safe to leave public.
+
+**Run a basic boot-time benchmark** to confirm the new fluent API does not introduce request-handling regression:
+
+> **Prerequisite**: Start the dev server first: `php artisan serve`
+
+```bash
+# Requires Apache Bench (brew install httpd on macOS, or apt install apache2-utils on Linux)
+ab -n 100 -c 10 http://127.0.0.1:8000/
+```
+
+Review the `Requests per second` and `Time per request` figures. There is no hard threshold for this skeleton, but a dramatic regression (e.g., < 50 req/sec on a dev machine) warrants investigation. The L11+ fluent API has comparable boot overhead to the L10 Kernel pattern — any significant difference suggests a misconfiguration in `bootstrap/app.php`.
+
+If `ab` is not available, skip this step for a development upgrade; it is most relevant before a production deployment.
 
 ### Step 11 — Manual error boundary inspection
 
@@ -261,15 +298,37 @@ php artisan tinker
 throw new \Exception('Test exception');
 ```
 
-Then, with the dev server running (`php artisan serve`), request a non-existent route and confirm a proper 404 response (not a stack trace) is returned:
+Verify that the exception is caught cleanly and reported to the log, then check the log file to confirm it was recorded:
+
+```bash
+tail -20 storage/logs/laravel.log
+```
+
+Confirm the log entry includes the exception class, message, and stack trace — and that the process did not silently swallow the error.
+
+Then, with the dev server running (`php artisan serve`), request a non-existent route and confirm a proper 404 response is returned:
 ```bash
 curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/nonexistent-route
 # Expected: 404
 ```
 
-This verifies the `withExceptions()` handler in the new `bootstrap/app.php` is wired correctly and errors are handled gracefully.
+This verifies the `withExceptions()` handler in the new `bootstrap/app.php` is wired correctly: errors are logged, exceptions are handled gracefully, and non-existent routes return 404 (not 500 or a raw stack trace).
 
-### Step 12 — Run the test suite
+### Step 12 — Add error-path feature test
+
+Before running the suite, add a 404 assertion to `tests/Feature/ExampleTest.php` to provide automated coverage of the error boundary verified manually in Step 11. This closes the gap identified in the Testing Strategy and ensures the `withExceptions()` handler is regression-tested:
+
+```php
+public function test_unknown_route_returns_404(): void
+{
+    $response = $this->get('/nonexistent-route-' . uniqid());
+    $response->assertStatus(404);
+}
+```
+
+Add this method to the existing `ExampleTest` class alongside the `test_the_application_returns_a_successful_response` method.
+
+### Step 13 — Run the test suite
 
 ```bash
 php artisan test --coverage
@@ -280,7 +339,7 @@ Or directly:
 ./vendor/bin/phpunit --coverage-text
 ```
 
-Expected: Both `ExampleTest` cases pass (unit truth test + feature HTTP 200 check).
+Expected: All three test cases pass — the existing unit truth test, the existing feature HTTP 200 check, and the new 404 error-path test added in Step 12.
 
 ---
 
@@ -292,19 +351,27 @@ Expected: Both `ExampleTest` cases pass (unit truth test + feature HTTP 200 chec
   - Exercises the full request lifecycle: new `bootstrap/app.php`, web routes, middleware pipeline, and view rendering
   - A pass confirms the new bootstrap structure is wired correctly
 
+### New test (added in Step 12)
+- **404 error-path test**: `tests/Feature/ExampleTest.php` — `GET /nonexistent-route-*` must return 404
+  - Confirms `withExceptions()` is wired correctly in the new `bootstrap/app.php`
+  - Ensures error paths are handled by the framework, not resulting in unhandled 500s
+  - Provides automated regression coverage for the error boundary manually verified in Step 11
+
 ### Additional verification (manual, via artisan/curl)
-- **Route registration**: `php artisan route:list` — confirms `/`, `/api/user`, and `/up` are registered
-- **Health check**: `curl /up` → 200, no sensitive data in response body
-- **Error paths**: `curl /nonexistent` → 404 (not 500); tinker exception → handled cleanly
-- **Rate limiter**: The API rate limiter (60 req/min) is auto-configured by `withRouting(api:)`. Confirm its presence in `route:list` output (throttle middleware shown on `/api/user`).
+- **Route registration**: `php artisan route:list` — confirms `/`, `/api/user`, and `/up` are registered, with `throttle:api` on `/api/user`
+- **Health check body**: `curl /up` → 200, no sensitive data in response body
+- **Health check headers**: `curl -I /up` → no `X-Powered-By`, no internal headers
+- **Error paths**: `curl /nonexistent` → 404 (not 500); tinker exception → logged cleanly
+- **Rate limiter**: Confirm `throttle:api` middleware presence via `route:list` output
+- **Boot performance**: `ab -n 100 -c 10 /` → no dramatic regression from L10 baseline
 
 ### Test gap acknowledgment
-The stock skeleton has minimal test coverage by design. The existing two tests are sufficient to verify the upgrade is structurally correct. If this app were to grow, the following scenarios should be added before merging new features:
-- Error path tests: assert 404/500 responses return the expected structure
+The following scenarios are not covered by the tests added in this upgrade but are noted for future maintainability:
 - Rate limiter boundary tests: mock requests exceeding 60/min threshold
-- Health check test: assert `GET /up` returns 200
+- Health check test: assert `GET /up` returns 200 (currently covered manually only)
+- Exception logging verification: assert specific error formats in log output
 
-These are **not required for this upgrade** but are noted for future maintainability.
+These are **not required for this upgrade** but should be added as the app grows beyond the skeleton.
 
 ### Static analysis (future recommendation)
 Once the upgrade is complete, consider adding PHPStan (level 5+) or running Laravel Pint in strict mode to enforce PHP 8.2+ type safety features. This is not blocking for the upgrade but is the recommended next step for a production codebase built on Laravel 12.
@@ -322,43 +389,54 @@ composer require --dev phpstan/phpstan larastan/larastan
 | Risk | Likelihood | Mitigation |
 |------|-----------|------------|
 | Composer dependency conflict (some package not yet L12 compatible) | Low — only standard Laravel packages | Check `composer update` output carefully; fall back to `^11.0` if needed |
+| `guzzlehttp/guzzle` compatibility issue | Very low — guzzle 7.x maintains L12 support | Verify no conflict in `composer update` output; guzzle constraint stays at `^7.2` |
 | `config/app.php` `providers` removal breaks something | Low — framework now reads from `bootstrap/providers.php` | Test with `php artisan about` after update |
 | `app/Http/Middleware/` files referencing removed parent classes | Very low — all parent classes still exist in L11/12 | Run tests; classes are dead code and annotated in Step 7a |
-| Rate limiter missing after removing `RouteServiceProvider` | None — L11 `withRouting(api:)` auto-configures `api` rate limiter at 60 req/min | Verify with `php artisan route:list` |
+| Dead middleware files accidentally referenced in a future custom route | Low — files are annotated with a prominent warning | Step 7a adds an explicit "Do NOT reference" comment to each dead file |
+| Rate limiter missing after removing `RouteServiceProvider` | None — L11 `withRouting(api:)` auto-configures `api` rate limiter at 60 req/min | Verify with `php artisan route:list` (throttle:api shown on `/api/user`) |
+| Rate limiter behaving unexpectedly under high load | Very low — 60 req/min is the framework default; not under production load in this skeleton | Benchmark in Step 10 catches obvious regression; rate limiter test noted as future gap |
 | PHPUnit 10 → 11 test incompatibility | Very low — tests use basic assertions | Both test files use standard TestCase patterns, no deprecated APIs |
 | `sanctum.php` middleware references pointing to deleted classes | Addressed in Step 5 | Update to framework classes |
 | Stale route/view cache from L10 causing misleading failures | Low but easy to trigger | Step 9 clears all four caches explicitly |
-| `/up` health check exposing sensitive data | Very low — framework implementation returns minimal response | Verify output in Step 10 |
-| Dead middleware files confusing future developers | Low — files are harmless | Step 7a annotates each file clearly |
-| Laravel 12 routing/validation behavioral changes affecting runtime | Very low — this is a stock skeleton with minimal routes | `route:list` and feature test cover the only routes |
+| `/up` health check exposing sensitive data in body | Very low — framework implementation returns minimal response | Verify body and headers in Step 10 |
+| `/up` health check leaking info via response headers | Very low — Laravel suppresses `X-Powered-By` by default | `curl -I /up` check added explicitly in Step 10 |
+| Boot-time regression from fluent API overhead | Very low — fluent API is comparable to Kernel pattern | `ab` benchmark in Step 10 detects regression |
+| Exception silently swallowed by new `withExceptions()` handler | Very low — framework wires handler correctly | Log check in Step 11 + new 404 test in Step 12 |
+| Laravel 12 routing/validation behavioral changes affecting runtime | Very low — this is a stock skeleton with minimal routes | `route:list`, feature test, and new 404 test cover all routes |
+| Dead middleware files confusing future developers | Low — files are harmless | Step 7a annotates each file with prominent warning |
 
 ---
 
 ## Rollback Plan
 
-Since we're in a git worktree on branch `worktree/upgrade-to-latest`, rollback is straightforward. There are two levels depending on what went wrong:
+Since we're in a git worktree on branch `worktree/upgrade-to-latest`, rollback is straightforward. There are three levels depending on what went wrong:
 
-**Level 1 — Discard all uncommitted changes:**
+**Level 1 — Discard all uncommitted changes (before `composer update`):**
 ```bash
 git checkout -- .
 git clean -fd
 ```
 
-**Level 2 — Composer dependency rollback:**
+**Level 2 — Full rollback after `composer update` has run:**
 
-If `composer update` has already run and the old `composer.lock` was committed, restore dependencies from it:
+`composer update` modifies `vendor/` and `composer.lock`. A plain `git checkout -- .` restores PHP source files but does NOT revert the vendor directory. To fully rollback after a `composer update`:
+
 ```bash
-# Restore the original composer.lock from git
-git checkout HEAD -- composer.lock
-# Reinstall from the original lock file (not composer update)
+# Step 1: Restore the original composer.lock and composer.json from git
+git checkout HEAD -- composer.lock composer.json
+
+# Step 2: Reinstall from the original lock file (NOT composer update)
+# This reverts vendor/ to the exact pre-upgrade L10 state
 composer install
 ```
 
-This ensures the vendor directory matches the pre-upgrade L10 state exactly. A plain `git checkout -- .` restores source files but does not revert the vendor directory — `composer install` from the original lock completes the rollback.
+Both steps are required. Restoring `composer.lock` alone without running `composer install` leaves the vendor directory in its post-update state.
 
 **Level 3 — Reset to base branch:**
 ```bash
 git reset --hard origin/master
+# Then reinstall vendor/ from the restored composer.lock
+composer install
 ```
 
-The main branch (`master`) is untouched throughout. No PR is created until the implementor confirms the upgrade works and tests pass.
+The main branch (`master`) is untouched throughout. No PR is created until the implementor confirms the upgrade works and all tests pass (including the new 404 test added in Step 12).
