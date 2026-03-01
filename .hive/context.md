@@ -47,7 +47,7 @@ A **standard Laravel 10 skeleton application** — essentially the default `lara
 │   └── Providers/
 │       ├── AppServiceProvider.php    ← KEEP + UPDATE (add rate limiter from RouteServiceProvider)
 │       ├── AuthServiceProvider.php   ← TO DELETE (empty policies array)
-│       ├── BroadcastServiceProvider.php ← TO DELETE (already commented out in config/app.php)
+│       ├── BroadcastServiceProvider.php ← TO DELETE (already commented out in config/app.php; dead file)
 │       ├── EventServiceProvider.php  ← TO DELETE (only default Registered event)
 │       └── RouteServiceProvider.php  ← TO DELETE (routing + rate limiter → bootstrap/app.php)
 ├── bootstrap/
@@ -156,13 +156,30 @@ Must update to framework classes + new key name.
 - **DB interactions**: None (SQLite in-memory lines are commented out in phpunit.xml)
 - **Authentication**: Not tested
 - **API routes**: Not tested
+- **CSRF protection**: Not tested
+- **Rate limiting**: Not tested
+- **Filesystem storage**: Not tested
 - PHPUnit configured to use `array` for cache, session; `sync` for queue
 
-The tests will pass as long as:
+The existing tests will pass as long as:
 1. The app bootstraps without errors
 2. `GET /` returns HTTP 200 (the welcome view renders)
 
+The upgrade plan adds additional manual smoke tests (curl/tinker) covering:
+- `GET /up` health endpoint (200)
+- `POST /` without CSRF token (419)
+- `GET /api/user` unauthenticated (401)
+- `GET /nonexistent` (404)
+- `Storage::disk('local')->put()` write to new `storage/app/private`
+- Rate limiter header presence on API requests
+
 ---
+
+## Filesystem State
+
+- `storage/app/` directory exists but is empty (no uploaded files)
+- `storage/app/private/` does **not** exist yet — must be created (`mkdir -p`) as part of the upgrade (Step 8)
+- After upgrade, `Storage::disk('local')` root changes from `storage/app` to `storage/app/private`
 
 ## Environment
 
@@ -170,3 +187,4 @@ The tests will pass as long as:
 - Composer available at `/Users/tony/Library/Application Support/Herd/bin/composer`
 - No `.env` file checked in (only `.env.example`)
 - Tests run without a database (using array drivers)
+- Local development uses `php artisan serve` (not Docker) for smoke testing
