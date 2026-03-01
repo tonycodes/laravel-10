@@ -16,4 +16,10 @@ class ExampleTest extends TestCase
 
         $response->assertStatus(200);
     }
+
+    public function test_unknown_route_returns_404(): void
+    {
+        $response = $this->get('/nonexistent-route-' . uniqid());
+        $response->assertStatus(404);
+    }
 }
